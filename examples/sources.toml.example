@@ -1,0 +1,36 @@
+# DSHC-Hub source 注册（§15：只注册明确允许的 source，来自服务器配置）。
+# 复制为 sources.toml 并修改。
+
+# 官方 source（D3：GitHub OAuth 投稿 + 人工审核）。
+[[source]]
+id = "official"
+display_name = "DSHC Official"
+kind = "official"
+endpoint = "https://hub.example.com/feeds/official.json"
+priority = 100
+enabled = true
+
+# 第三方 source（只读 JSON feed，D4）。
+[[source]]
+id = "community-example"
+display_name = "Example Community"
+kind = "community"
+endpoint = "https://example.org/dshc/plugins.json"
+priority = 10
+enabled = true
+
+# 第三方 source 投稿引导（D7 GuidanceTarget：只生成模板/链接，不自动转交）。
+[[source]]
+id = "community-guidance"
+display_name = "Community With Guidance"
+kind = "community"
+endpoint = "https://example.org/dshc/plugins2.json"
+priority = 5
+enabled = true
+
+[source.guidance]
+url = "https://example.org/contribute"
+template_kind = "markdown"
+capabilities = ["read"]
+# 可选自定义模板（占位符：{{name}} {{repository_url}} {{description}} {{categories}} {{author}} {{source_id}}）
+# template = "## Submission\n- Name: {{name}}\n- Repo: {{repository_url}}"

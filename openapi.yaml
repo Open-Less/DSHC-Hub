@@ -1,0 +1,566 @@
+openapi: 3.0.3
+info:
+  title: DSHC-Hub API
+  version: v1
+  description: |
+    DSHC 聚合插件市场后端公开 API（文档 §8）。
+    基础地址：`https://hub.example.com/api/v1`。
+    只分发元数据和指向 GitHub 的链接，不提供插件二进制下载。
+servers:
+  - url: https://hub.example.com/api/v1
+paths:
+  /plugins:
+    get:
+      summary: 分页查询、搜索、过滤和排序
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+          description: 搜索 name / description / author（不区分大小写）
+        - name: category
+          in: query
+          schema: { type: string }
+          description: 可重复，按 category id 过滤
+        - name: source
+          in: query
+          schema: { type: string }
+          description: 可重复，按 source id 过滤
+        - name: sort
+          in: query
+          schema: { type: string, enum: [featured, relevance, updated, name] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 24 }
+          description: 越界值自动收敛到 1..100（D8 固化 clamp 语义）
+        - name: cursor
+          in: query
+          schema: { type: string }
+          description: 不透明分页游标
+      responses:
+        "200":
+          description: 插件列表
+          headers:
+            ETag: { schema: { type: string } }
+            Last-Modified: { schema: { type: string, format: date-time } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/PluginItem" }
+                  page:
+                    type: object
+                    properties:
+                      limit: { type: integer }
+                      next_cursor: { type: [string, "null"] }
+                  meta:
+                    type: object
+                    properties:
+                      catalog_version: { type: string }
+                      generated_at: { type: string, format: date-time }
+        "304":
+          description: If-None-Match 命中
+        "503":
+          $ref: "#/components/responses/Error"
+  /plugins/{id}:
+    get:
+      summary: 插件详情（provenance、结构化安装规格、受限 diagnostics）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: plg_6e8a1f2b }
+      responses:
+        "200":
+          description: 详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PluginDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+  /categories:
+    get:
+      summary: canonical 分类
+      responses:
+        "200":
+          description: 分类列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Category" }
+  /sources:
+    get:
+      summary: 公开 source 摘要与健康状态（不含 endpoint/token）
+      responses:
+        "200":
+          description: source 列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Source" }
+  /catalog/version:
+    get:
+      summary: 目录版本和生成时间
+      responses:
+        "200":
+          description: 版本信息
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog_version: { type: string }
+                  generated_at: { type: string, format: date-time }
+  /submissions:
+    post:
+      summary: 提交 GitHub 仓库（需登录，速率受限）
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubmitPlugin" }
+      responses:
+        "200":
+          description: 提交流程回执
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SubmissionReceipt" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /submissions/{id}:
+    get:
+      summary: 查看当前用户提交状态
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 提交状态
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Submission" }
+    post:
+      summary: needs_changes 后重新提交
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubmitPlugin" }
+      responses:
+        "200":
+          description: 回执
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SubmissionReceipt" }
+  /submissions/{id}/forward:
+    post:
+      summary: 生成第三方 source 提交模板（D7，不自动转交）
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 转交引导
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  target_source_id: { type: string }
+                  target_url: { type: string }
+                  content: { type: string }
+                  content_kind: { type: string }
+  /submission-targets:
+    get:
+      summary: 第三方 source 能力摘要
+      responses:
+        "200":
+          description: 引导目标列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    source_id: { type: string }
+                    display_name: { type: string }
+                    url: { type: string }
+                    template_kind: { type: string }
+                    capabilities: { type: array, items: { type: string } }
+  /auth/github/login:
+    get:
+      summary: GitHub OAuth 登录跳转（D3）
+      responses:
+        "302": { description: 跳转 GitHub 授权页 }
+        "503": { $ref: "#/components/responses/Error" }
+  /auth/github/callback:
+    get:
+      summary: GitHub OAuth 回调（设置 session cookie）
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "302": { description: 跳回 public_base_url }
+  /auth/logout:
+    post:
+      summary: 登出
+      responses:
+        "204": { description: 无内容 }
+  /healthz:
+    get:
+      summary: 进程存活检查
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+  /readyz:
+    get:
+      summary: 数据库和最近发布状态检查
+      responses:
+        "200":
+          description: 就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  database: { type: boolean }
+                  catalog_version: { type: [string, "null"] }
+                  last_publish_at: { type: [string, "null"], format: date-time }
+        "503": { description: 数据库不可用 }
+  /metrics:
+    get:
+      summary: Prometheus 文本指标
+      responses:
+        "200":
+          description: 指标
+          content:
+            text/plain: { schema: { type: string } }
+/admin/submissions:
+  get:
+    summary: 审核队列（管理）
+    security: [{ admin: [] }]
+    parameters:
+      - name: status
+        in: query
+        schema: { type: string, enum: [received, validated, awaiting_review, accepted, published, rejected, needs_changes] }
+    responses:
+      "200":
+        description: 投稿列表
+        content:
+          application/json:
+            schema:
+              type: array
+              items: { $ref: "#/components/schemas/Submission" }
+      "401": { $ref: "#/components/responses/Error" }
+      "403": { $ref: "#/components/responses/Error" }
+  /admin/submissions/{id}/accept:
+    post:
+      summary: 通过审核（管理）
+      security: [{ admin: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: 无内容 }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/submissions/{id}/reject:
+    post:
+      summary: 拒绝并给出原因（管理）
+      security: [{ admin: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "204": { description: 无内容 }
+  /admin/submissions/{id}/needs-changes:
+    post:
+      summary: 要求修改（管理）
+      security: [{ admin: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "204": { description: 无内容 }
+  /admin/submissions/{id}/publish:
+    post:
+      summary: 发布到目录（管理）
+      security: [{ admin: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 发布结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog_item_id: { type: string }
+  /admin/plugins/{id}/hide:
+    post:
+      summary: 下架（soft state，管理）
+      security: [{ admin: [] }]
+      responses:
+        "204": { description: 无内容 }
+  /admin/plugins/{id}/unhide:
+    post:
+      summary: 恢复上架（管理）
+      security: [{ admin: [] }]
+      responses:
+        "204": { description: 无内容 }
+  /admin/sources:
+    get:
+      summary: source 健康状态（管理）
+      security: [{ admin: [] }]
+      responses:
+        "200":
+          description: source 列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Source" }
+  /admin/sync-runs:
+    get:
+      summary: 最近同步任务（含跨 source 合并冲突，管理）
+      security: [{ admin: [] }]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: 同步任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        source_id: { type: string }
+                        status: { type: string }
+                        items_count: { type: integer }
+                        conflicts:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              identity_key: { type: string }
+                              field: { type: string }
+                              message: { type: string }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: dshc_hub_session
+    admin:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Bearer <DSHC_HUB_ADMIN_TOKEN>
+  responses:
+    Error:
+      description: 统一错误（§8.1）
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  request_id: { type: string }
+                  details:
+                    type: object
+                    additionalProperties: true
+  schemas:
+    Category:
+      type: object
+      properties:
+        id: { type: string, example: developer-tools }
+        name: { type: string, example: 开发工具 }
+        name_en: { type: string, example: Developer Tools }
+        sort_order: { type: integer }
+        enabled: { type: boolean }
+    Install:
+      type: object
+      description: 结构化安装规格（D5，不含可执行命令字符串）
+      properties:
+        package_name: { type: [string, "null"] }
+        manifest_path: { type: [string, "null"] }
+        install_mode: { type: string, enum: [auto, manual] }
+        verified_at: { type: [string, "null"], format: date-time }
+        instructions_url: { type: [string, "null"] }
+    PluginItem:
+      type: object
+      properties:
+        id: { type: string, example: plg_6e8a1f2b }
+        name: { type: string }
+        description: { type: string }
+        author: { type: object, properties: { name: { type: string } } }
+        categories:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+        version: { type: [string, "null"] }
+        repository_url: { type: string, format: uri }
+        source_ids: { type: array, items: { type: string } }
+        install: { $ref: "#/components/schemas/Install" }
+        indexed_at: { type: string, format: date-time }
+    PluginDetail:
+      allOf:
+        - { $ref: "#/components/schemas/PluginItem" }
+        - type: object
+          properties:
+            license: { type: [string, "null"] }
+            default_branch: { type: [string, "null"] }
+            repository_updated_at: { type: [string, "null"], format: date-time }
+            provenance:
+              type: array
+              items:
+                type: object
+                properties:
+                  source_id: { type: string }
+                  revision: { type: string }
+                  synced_at: { type: string, format: date-time }
+            status: { type: string, enum: [published, hidden, rejected, pending] }
+            catalog_version: { type: string }
+            diagnostics:
+              type: array
+              items:
+                type: object
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  severity: { type: string }
+    Source:
+      type: object
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        kind: { type: string, enum: [official, community] }
+        priority: { type: integer }
+        capabilities:
+          type: object
+          properties:
+            read: { type: boolean }
+            submission_target: { type: boolean }
+        last_successful_sync: { type: [string, "null"], format: date-time }
+        last_error:
+          type: [object, "null"]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    SubmitPlugin:
+      type: object
+      description: 提交请求只允许结构化字段（§8.3）
+      required: [repository_url]
+      properties:
+        repository_url: { type: string, format: uri, example: https://github.com/example/example-plugin }
+        name: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        categories: { type: array, items: { type: string } }
+        target_source_id: { type: string, default: official }
+        idempotency_key: { type: [string, "null"] }
+    Submission:
+      type: object
+      properties:
+        id: { type: string }
+        repository_url: { type: string }
+        name: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        categories: { type: array, items: { type: string } }
+        target_source_id: { type: string }
+        status:
+          type: string
+          enum: [received, validated, awaiting_review, accepted, published, rejected, needs_changes]
+        github_meta:
+          type: [object, "null"]
+        install:
+          type: [object, "null"]
+          $ref: "#/components/schemas/Install"
+        diagnostics:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              message: { type: string }
+              severity: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SubmissionReceipt:
+      type: object
+      properties:
+        submission: { $ref: "#/components/schemas/Submission" }
+        status: { type: string }
+        duplicate: { type: boolean }

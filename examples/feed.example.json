@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "source": {
+    "id": "community-example",
+    "name": "Example Community"
+  },
+  "revision": "2026-08-17T00:00:00Z",
+  "plugins": [
+    {
+      "name": "Example Plugin",
+      "description": "Plain text description.",
+      "author": { "name": "owner" },
+      "categories": ["developer-tools"],
+      "version": "1.2.3",
+      "repository_url": "https://github.com/example/example-plugin",
+      "license": "MIT",
+      "manifest_path": "package.json",
+      "instructions_url": "https://github.com/example/example-plugin#readme"
+    }
+  ]
+}
